@@ -1,0 +1,61 @@
+// Export MIDI to LilyPond — Formatted Output v0.8
+// Complete dialog exporter. Read-only. The output field is last.
+// Use the returned `lilypond` result for copying if the dialog
+// text field is too narrow. Waveform's verified dialog API does
+// not document multiline or width options.
+
+var NL = String.fromCharCode(10);
+function pc(n){var x=n%12;return x<0?x+12:x;}
+function fail(s){throw new Error(s);}
+var tracks=wf.getTracks("audio");
+var midi=tracks.filter(function(t){return wf.getClips(t,"midi").length>0;});
+if(!midi.length)fail("No MIDI-containing tracks were found.");
+var labels=midi.map(function(t,i){return "["+i+"] "+wf.getName(t);});
+var hOpts=["(none)"].concat(labels);
+var setup=wf.showDialog({title:"VHS — Export MIDI to LilyPond",message:"Melody defaults to the first MIDI track; harmony defaults to the last.",fields:[
+{id:"melody",type:"combo",label:"Melody MIDI track",value:labels[0],options:labels},
+{id:"harmony",type:"combo",label:"Harmony/chord MIDI track",value:midi.length>1?labels[labels.length-1]:"(none)",options:hOpts},
+{id:"key",type:"combo",label:"Key",value:"C",options:["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"]},
+{id:"mode",type:"combo",label:"Mode",value:"major",options:["major","minor","dorian","mixolydian"]},
+{id:"tempo",type:"text",label:"Tempo BPM",value:"100"},
+{id:"num",type:"text",label:"Time-signature numerator",value:"4"},
+{id:"den",type:"text",label:"Time-signature denominator",value:"4"},
+{id:"filename",type:"text",label:"Filename",value:"waveform-midi-export.ly"}
+],buttons:["Cancel","Generate"]});
+if(!setup||setup.button!=="Generate")fail("LilyPond export cancelled.");
+function melodyTrack(v){var s=String(v).trim(),i=labels.indexOf(s),n=Number(s);if(i>=0)return midi[i];if(isFinite(n)&&n>=0&&n<midi.length)return midi[n];var m=s.match(/^\\[(\\d+)\\]/);if(m&&Number(m[1])<midi.length)return midi[Number(m[1])];fail("Could not resolve melody MIDI track: "+s);}
+function harmonyTrack(v){var s=String(v).trim(),i=labels.indexOf(s),n=Number(s);if(!s||s==="(none)")return null;if(i>=0)return midi[i];if(isFinite(n)){if(n===0)return null;if(n>=1&&n<=midi.length)return midi[n-1];}var m=s.match(/^\\[(\\d+)\\]/);if(m&&Number(m[1])<midi.length)return midi[Number(m[1])];fail("Could not resolve harmony MIDI track: "+s);}
+var mt=melodyTrack(setup.melody),ht=harmonyTrack(setup.harmony);
+var tempo=Number(setup.tempo),num=Number(setup.num),den=Number(setup.den);if(!(tempo>0&&num>0&&den>0))fail("Tempo and time signature must be positive.");
+var beatSec=60/tempo,barBeats=num*4/den;
+function read(t){var a=[];if(!t)return a;wf.getClips(t,"midi").forEach(function(c){var off=wf.getStartTime(c)/beatSec;wf.readMidiNotes(c).forEach(function(n){a.push({pitch:n.pitch,start:off+n.start,duration:n.duration});});});a.sort(function(a,b){return a.start-b.start;});return a;}
+var mn=read(mt),hn=read(ht);if(!mn.length)fail("The melody track contains no MIDI notes.");
+var flats={Db:1,Eb:1,Gb:1,Ab:1,Bb:1};var names=flats[String(setup.key)]?["c","des","d","es","e","f","ges","g","as","a","bes","b"]:["c","cis","d","dis","e","f","fis","g","gis","a","ais","b"];
+function pitch(p,prev){var o=Math.floor(p/12)-1,po=Math.floor(prev/12)-1,m="";if(o>po)for(var i=0;i<o-po;i++)m+="'";if(o<po)for(var j=0;j<po-o;j++)m+=",";return names[pc(p)]+m;}
+function dur(x){var v=[[8,"1.."],[6,"1."],[4,"1"],[3,"2."],[2,"2"],[1.5,"4."],[1,"4"],[.75,"8."],[.5,"8"],[.375,"16."],[.25,"16"],[.125,"32"]],b=v[0],e=Infinity;v.forEach(function(q){var d=Math.abs(q[0]-x);if(d<e){e=d;b=q;}});return {t:b[1],exact:e<.0001};}
+function inBar(a,b){var s=b*barBeats,e=s+barBeats;return a.filter(function(n){return n.start<e&&n.start+n.duration>s;});}
+var last=mn.reduce(function(x,n){return Math.max(x,n.start+n.duration);},0),bars=Math.ceil(last/barBeats),tokens=[],warnings=[],bar=0,prev=mn[0].pitch;
+mn.forEach(function(n){var b=Math.floor(n.start/barBeats);while(bar<b){tokens.push("|");bar++;}var d=dur(n.duration);if(!d.exact)warnings.push("Rounded duration at beat "+n.start);tokens.push(pitch(n.pitch,prev)+d.t);prev=n.pitch;});
+var roots=["c","des","d","es","e","f","ges","g","as","a","bes","b"];
+function chord(a){var p=[];a.forEach(function(n){var x=pc(n.pitch);if(p.indexOf(x)<0)p.push(x);});if(!p.length)return"s1";var ts=[["",[0,4,7]],[":m",[0,3,7]],[":7",[0,4,7,10]],[":m7",[0,3,7,10]],[":dim",[0,3,6]]],br=p[0],bs="",score=-Infinity;p.forEach(function(r){ts.forEach(function(t){var z=0;t[1].forEach(function(i){z+=p.indexOf((r+i)%12)>=0?1:-1;});if(z>score){score=z;br=r;bs=t[0];}});});return roots[br]+bs+"1";}
+var chords=[];if(ht)for(var k=0;k<bars;k++)chords.push(chord(inBar(hn,k)));
+var globalText=`global = {
+  \\time ${num}/${den}
+  \\key ${String(setup.key).toLowerCase()} \\${String(setup.mode)}
+  \\tempo 4=${Math.round(tempo)}
+}`;
+var chordText=ht?`\n\nchordNames = \\chordmode {
+  \\global
+  ${chords.join(" ")}
+}`:"";
+var melodyText=`\n\nmelody = \\relative c'' {
+  \\global
+  ${tokens.join(" ")}
+}`;
+var lilypond=globalText+chordText+melodyText+NL;
+var intended="Exported/"+String(setup.filename);
+var output=wf.showDialog({title:"VHS — LilyPond output — copy source",message:"The formatted LilyPond source is the final field. Copy it to the Exported folder as the filename shown.",fields:[
+{id:"path",type:"text",label:"Intended path",value:intended},
+{id:"source",type:"text",label:"Formatted LilyPond source (copy)",value:lilypond}
+],buttons:["Close"]});
+({status:"SUCCESS — formatted LilyPond text generated",scriptName:"VHS — Export MIDI to LilyPond — Formatted Output v0.8",melodyTrack:wf.getName(mt),harmonyTrack:ht?wf.getName(ht):"(none)",melodyNotes:mn.length,harmonyNotes:hn.length,bars:bars,intendedPath:intended,fileSaved:false,folderOpened:false,warnings:warnings,lilypond:lilypond,note:"The output field is last. Copy the source manually; the verified API does not provide arbitrary text-file writing."});
