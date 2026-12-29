@@ -1,0 +1,121 @@
+// Export SATB LilyPond — Score Template v0.1
+// Complete Waveform Assistant script.
+// Selects four MIDI tracks and clefs, then returns a formatted
+// LilyPond score using the user's requested header/footer template.
+// It does not modify the Edit or write files.
+
+var tracks = wf.getTracks("audio").filter(function (t) {
+    return wf.getClips(t, "midi").length > 0;
+});
+if (tracks.length < 4) throw new Error("At least four MIDI tracks are required.");
+var labels = tracks.map(function (t, i) { return "[" + i + "] " + wf.getName(t); });
+var clefs = ["treble", "alto", "tenor", "bass"];
+function indexOfSelection(v, count) {
+    if (typeof v === "number") return Math.max(0, Math.min(count - 1, v));
+    var s = String(v).trim();
+    var i = labels.indexOf(s);
+    if (i >= 0) return i;
+    var m = s.match(/^\[(\d+)\]/);
+    if (m) return Math.max(0, Math.min(count - 1, Number(m[1])));
+    var n = Number(s);
+    if (isFinite(n)) return Math.max(0, Math.min(count - 1, n));
+    throw new Error("Could not resolve MIDI track: " + s);
+}
+function clefOf(v, fallback) {
+    var s = String(v);
+    return clefs.indexOf(s) >= 0 ? s : fallback;
+}
+var choose = wf.showDialog({
+    title: "VHS — Export SATB LilyPond",
+    message: "Choose four MIDI tracks and their displayed clefs.",
+    fields: [
+        { id: "s", type: "combo", label: "Soprano MIDI track", value: labels[0], options: labels },
+        { id: "sc", type: "combo", label: "Soprano clef", value: "treble", options: clefs },
+        { id: "a", type: "combo", label: "Alto MIDI track", value: labels[1], options: labels },
+        { id: "ac", type: "combo", label: "Alto clef", value: "alto", options: clefs },
+        { id: "t", type: "combo", label: "Tenor MIDI track", value: labels[2], options: labels },
+        { id: "tc", type: "combo", label: "Tenor clef", value: "tenor", options: clefs },
+        { id: "b", type: "combo", label: "Bass MIDI track", value: labels[3], options: labels },
+        { id: "bc", type: "combo", label: "Bass clef", value: "bass", options: clefs }
+    ],
+    buttons: ["Cancel", "Continue"]
+});
+if (!choose || choose.button !== "Continue") throw new Error("SATB export cancelled.");
+var settings = wf.showDialog({
+    title: "VHS — SATB Score Settings",
+    message: "Enter the score settings used in the LilyPond header.",
+    fields: [
+        { id: "key", type: "text", label: "Key", value: "Eb" },
+        { id: "mode", type: "text", label: "Mode", value: "major" },
+        { id: "tempo", type: "text", label: "Tempo BPM", value: "120" },
+        { id: "num", type: "text", label: "Time numerator", value: "4" },
+        { id: "den", type: "text", label: "Time denominator", value: "4" },
+        { id: "title", type: "text", label: "Title", value: "" }
+    ],
+    buttons: ["Cancel", "Generate"]
+});
+if (!settings || settings.button !== "Generate") throw new Error("SATB generation cancelled.");
+var bpm = Number(settings.tempo), num = Number(settings.num), den = Number(settings.den);
+if (!(bpm > 0) || !(num > 0) || !(den > 0)) throw new Error("Tempo and time signature must be positive.");
+var beatSeconds = 60 / bpm, beatsPerBar = num * 4 / den;
+var voices = [
+    { id: "soprano", track: tracks[indexOfSelection(choose.s, tracks.length)], clef: clefOf(choose.sc, "treble") },
+    { id: "alto", track: tracks[indexOfSelection(choose.a, tracks.length)], clef: clefOf(choose.ac, "alto") },
+    { id: "tenor", track: tracks[indexOfSelection(choose.t, tracks.length)], clef: clefOf(choose.tc, "tenor") },
+    { id: "bass", track: tracks[indexOfSelection(choose.b, tracks.length)], clef: clefOf(choose.bc, "bass") }
+];
+var namesFlat = ["c","des","d","es","e","f","ges","g","as","a","bes","b"];
+function pitchClass(p) { var n = p % 12; return n < 0 ? n + 12 : n; }
+function pitchText(p) { var oct = Math.floor(p / 12) - 1, marks = ""; if (oct >= 4) for (var i=0;i<oct-3;i++) marks += "'"; else for (var j=0;j<3-oct;j++) marks += ","; return namesFlat[pitchClass(p)] + marks; }
+var dur = [{b:4,t:"1"},{b:3,t:"2."},{b:2,t:"2"},{b:1.5,t:"4."},{b:1,t:"4"},{b:.75,t:"8."},{b:.5,t:"8"},{b:.375,t:"16."},{b:.25,t:"16"},{b:.125,t:"32"}];
+function durationText(n) { var best=dur[dur.length-1], d=Infinity; dur.forEach(function(x){var e=Math.abs(x.b-n);if(e<d){d=e;best=x;}});return best.t; }
+function notesFor(v) { var out=[]; wf.getClips(v.track,"midi").forEach(function(c){var start=wf.getStartTime(c)/beatSeconds; wf.readMidiNotes(c).forEach(function(n){out.push({pitch:n.pitch,start:start+n.start,duration:n.duration});});}); out.sort(function(a,b){return a.start-b.start;}); return out; }
+function formatVoice(v) { var ns=notesFor(v), out=[], bar=0, current=0; ns.forEach(function(n){while(bar<Math.floor(n.start/beatsPerBar)){out.push("|");bar++;} if(n.start>current+.0001) out.push("r"+durationText(n.start-current)); out.push(pitchText(n.pitch)+durationText(n.duration)); current=Math.max(current,n.start+n.duration);}); return out.join(" "); }
+var formatted = voices.map(function(v){return v.id+" = {\n  \\global\n  \\clef "+v.clef+"\n  "+formatVoice(v)+"\n}";});
+var all=[]; voices.forEach(function(v){all=all.concat(notesFor(v));});
+var bars=Math.ceil(all.reduce(function(x,n){return Math.max(x,n.start+n.duration);},0)/beatsPerBar), chords=[];
+for(var k=0;k<bars;k++) chords.push("s1");
+var title = String(settings.title || "");
+var lilypond = `\\version "2.26.0"
+
+\\header {
+  title = "${title.replace(/"/g, "\\\"")}"
+}
+
+global = {
+  \\time ${num}/${den}
+  \\key ${String(settings.key).toLowerCase()} \\${String(settings.mode).toLowerCase()}
+  \\tempo 4=${Math.round(bpm)}
+}
+
+chordNames = \\chordmode {
+  \\global
+  ${chords.join(" ")}
+}
+
+${formatted.join("\n\n")}
+
+words = \\lyricmode {
+  
+}
+
+\\score {
+  <<
+    \\new ChordNames \\chordNames
+    \\new FretBoards \\chordNames
+    \\new Staff { \\soprano }
+    \\addlyrics { \\words }
+    \\new Staff { \\alto }
+    \\new Staff { \\tenor }
+    \\new Staff { \\bass }
+  >>
+  \\layout { }
+  \\midi { }
+}`;
+var output = wf.showDialog({
+    title: "VHS — LilyPond SATB Output",
+    message: "Copy the formatted source below into Exported/vocal-harmony-satb.ly",
+    fields: [{ id: "path", type: "text", label: "Suggested path", value: "Exported/vocal-harmony-satb.ly" }, { id: "source", type: "text", label: "Formatted LilyPond source", value: lilypond }],
+    buttons: ["Close"]
+});
+({ status: "SUCCESS — SATB LilyPond generated", scriptName: "VHS — Export SATB LilyPond — Score Template v0.1", voices: voices.map(function(v){return {voice:v.id, track:wf.getName(v.track), clef:v.clef};}), bars:bars, fileSaved:false, suggestedPath:"Exported/vocal-harmony-satb.ly", lilypond:lilypond });
