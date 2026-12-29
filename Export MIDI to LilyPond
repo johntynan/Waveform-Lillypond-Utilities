@@ -1,61 +1,858 @@
-// Export MIDI to LilyPond — Formatted Output v0.8
-// Complete dialog exporter. Read-only. The output field is last.
-// Use the returned `lilypond` result for copying if the dialog
-// text field is too narrow. Waveform's verified dialog API does
-// not document multiline or width options.
+// ============================================================
+// Export MIDI Lead Sheet LilyPond — Finished v0.4
+//
+// Complete, self-contained Waveform script.
+//
+// Creates formatted LilyPond lead-sheet text from:
+//   1. A melody MIDI track
+//   2. An optional harmony/chord MIDI track
+//
+// The generated source is displayed in a final copy field.
+// It is also returned in the result object.
+//
+// Waveform's confirmed API does not write arbitrary text files,
+// so the generated .ly text must be copied manually.
+// ============================================================
 
-var NL = String.fromCharCode(10);
-function pc(n){var x=n%12;return x<0?x+12:x;}
-function fail(s){throw new Error(s);}
-var tracks=wf.getTracks("audio");
-var midi=tracks.filter(function(t){return wf.getClips(t,"midi").length>0;});
-if(!midi.length)fail("No MIDI-containing tracks were found.");
-var labels=midi.map(function(t,i){return "["+i+"] "+wf.getName(t);});
-var hOpts=["(none)"].concat(labels);
-var setup=wf.showDialog({title:"VHS — Export MIDI to LilyPond",message:"Melody defaults to the first MIDI track; harmony defaults to the last.",fields:[
-{id:"melody",type:"combo",label:"Melody MIDI track",value:labels[0],options:labels},
-{id:"harmony",type:"combo",label:"Harmony/chord MIDI track",value:midi.length>1?labels[labels.length-1]:"(none)",options:hOpts},
-{id:"key",type:"combo",label:"Key",value:"C",options:["C","Db","D","Eb","E","F","Gb","G","Ab","A","Bb","B"]},
-{id:"mode",type:"combo",label:"Mode",value:"major",options:["major","minor","dorian","mixolydian"]},
-{id:"tempo",type:"text",label:"Tempo BPM",value:"100"},
-{id:"num",type:"text",label:"Time-signature numerator",value:"4"},
-{id:"den",type:"text",label:"Time-signature denominator",value:"4"},
-{id:"filename",type:"text",label:"Filename",value:"waveform-midi-export.ly"}
-],buttons:["Cancel","Generate"]});
-if(!setup||setup.button!=="Generate")fail("LilyPond export cancelled.");
-function melodyTrack(v){var s=String(v).trim(),i=labels.indexOf(s),n=Number(s);if(i>=0)return midi[i];if(isFinite(n)&&n>=0&&n<midi.length)return midi[n];var m=s.match(/^\\[(\\d+)\\]/);if(m&&Number(m[1])<midi.length)return midi[Number(m[1])];fail("Could not resolve melody MIDI track: "+s);}
-function harmonyTrack(v){var s=String(v).trim(),i=labels.indexOf(s),n=Number(s);if(!s||s==="(none)")return null;if(i>=0)return midi[i];if(isFinite(n)){if(n===0)return null;if(n>=1&&n<=midi.length)return midi[n-1];}var m=s.match(/^\\[(\\d+)\\]/);if(m&&Number(m[1])<midi.length)return midi[Number(m[1])];fail("Could not resolve harmony MIDI track: "+s);}
-var mt=melodyTrack(setup.melody),ht=harmonyTrack(setup.harmony);
-var tempo=Number(setup.tempo),num=Number(setup.num),den=Number(setup.den);if(!(tempo>0&&num>0&&den>0))fail("Tempo and time signature must be positive.");
-var beatSec=60/tempo,barBeats=num*4/den;
-function read(t){var a=[];if(!t)return a;wf.getClips(t,"midi").forEach(function(c){var off=wf.getStartTime(c)/beatSec;wf.readMidiNotes(c).forEach(function(n){a.push({pitch:n.pitch,start:off+n.start,duration:n.duration});});});a.sort(function(a,b){return a.start-b.start;});return a;}
-var mn=read(mt),hn=read(ht);if(!mn.length)fail("The melody track contains no MIDI notes.");
-var flats={Db:1,Eb:1,Gb:1,Ab:1,Bb:1};var names=flats[String(setup.key)]?["c","des","d","es","e","f","ges","g","as","a","bes","b"]:["c","cis","d","dis","e","f","fis","g","gis","a","ais","b"];
-function pitch(p,prev){var o=Math.floor(p/12)-1,po=Math.floor(prev/12)-1,m="";if(o>po)for(var i=0;i<o-po;i++)m+="'";if(o<po)for(var j=0;j<po-o;j++)m+=",";return names[pc(p)]+m;}
-function dur(x){var v=[[8,"1.."],[6,"1."],[4,"1"],[3,"2."],[2,"2"],[1.5,"4."],[1,"4"],[.75,"8."],[.5,"8"],[.375,"16."],[.25,"16"],[.125,"32"]],b=v[0],e=Infinity;v.forEach(function(q){var d=Math.abs(q[0]-x);if(d<e){e=d;b=q;}});return {t:b[1],exact:e<.0001};}
-function inBar(a,b){var s=b*barBeats,e=s+barBeats;return a.filter(function(n){return n.start<e&&n.start+n.duration>s;});}
-var last=mn.reduce(function(x,n){return Math.max(x,n.start+n.duration);},0),bars=Math.ceil(last/barBeats),tokens=[],warnings=[],bar=0,prev=mn[0].pitch;
-mn.forEach(function(n){var b=Math.floor(n.start/barBeats);while(bar<b){tokens.push("|");bar++;}var d=dur(n.duration);if(!d.exact)warnings.push("Rounded duration at beat "+n.start);tokens.push(pitch(n.pitch,prev)+d.t);prev=n.pitch;});
-var roots=["c","des","d","es","e","f","ges","g","as","a","bes","b"];
-function chord(a){var p=[];a.forEach(function(n){var x=pc(n.pitch);if(p.indexOf(x)<0)p.push(x);});if(!p.length)return"s1";var ts=[["",[0,4,7]],[":m",[0,3,7]],[":7",[0,4,7,10]],[":m7",[0,3,7,10]],[":dim",[0,3,6]]],br=p[0],bs="",score=-Infinity;p.forEach(function(r){ts.forEach(function(t){var z=0;t[1].forEach(function(i){z+=p.indexOf((r+i)%12)>=0?1:-1;});if(z>score){score=z;br=r;bs=t[0];}});});return roots[br]+bs+"1";}
-var chords=[];if(ht)for(var k=0;k<bars;k++)chords.push(chord(inBar(hn,k)));
-var globalText=`global = {
-  \\time ${num}/${den}
-  \\key ${String(setup.key).toLowerCase()} \\${String(setup.mode)}
+
+// ------------------------------------------------------------
+// DISCOVER MIDI-CONTAINING TRACKS
+// ------------------------------------------------------------
+
+var allTracks = wf.getTracks("audio");
+
+var midiTracks = allTracks.filter(function (track) {
+    return wf.getClips(track, "midi").length > 0;
+});
+
+if (midiTracks.length === 0) {
+    throw new Error(
+        "No MIDI-containing tracks were found."
+    );
+}
+
+var trackLabels = midiTracks.map(function (track, index) {
+    return "[" + index + "] " + wf.getName(track);
+});
+
+var harmonyLabels = ["(none)"].concat(trackLabels);
+
+
+// ------------------------------------------------------------
+// SETUP DIALOG
+// ------------------------------------------------------------
+
+var setup = wf.showDialog({
+    title: "VHS — Export MIDI Lead Sheet LilyPond",
+
+    message:
+        "Choose a melody track and optional harmony/chord track. " +
+        "The first MIDI track and last MIDI track are used as defaults.",
+
+    fields: [
+        {
+            id: "melodyTrack",
+            type: "combo",
+            label: "Melody MIDI track",
+            value: trackLabels[0],
+            options: trackLabels
+        },
+
+        {
+            id: "harmonyTrack",
+            type: "combo",
+            label: "Harmony/chord MIDI track",
+            value:
+                midiTracks.length > 1
+                    ? trackLabels[trackLabels.length - 1]
+                    : "(none)",
+            options: harmonyLabels
+        },
+
+        {
+            id: "title",
+            type: "text",
+            label: "Title",
+            value: ""
+        },
+
+        {
+            id: "key",
+            type: "combo",
+            label: "Key",
+            value: "C",
+            options: [
+                "C", "Db", "D", "Eb", "E", "F",
+                "Gb", "G", "Ab", "A", "Bb", "B"
+            ]
+        },
+
+        {
+            id: "mode",
+            type: "combo",
+            label: "Mode",
+            value: "major",
+            options: [
+                "major",
+                "minor",
+                "dorian",
+                "mixolydian"
+            ]
+        },
+
+        {
+            id: "tempo",
+            type: "text",
+            label: "Tempo BPM",
+            value: "55"
+        },
+
+        {
+            id: "numerator",
+            type: "text",
+            label: "Time-signature numerator",
+            value: "4"
+        },
+
+        {
+            id: "denominator",
+            type: "text",
+            label: "Time-signature denominator",
+            value: "4"
+        }
+    ],
+
+    buttons: ["Cancel", "Generate"]
+});
+
+if (
+    setup === null ||
+    setup === undefined ||
+    setup.button !== "Generate"
+) {
+    throw new Error(
+        "LilyPond lead-sheet export cancelled."
+    );
+}
+
+
+// ------------------------------------------------------------
+// RESOLVE COMBO VALUES
+// ------------------------------------------------------------
+
+function resolveIndexedOption(
+    value,
+    options,
+    label
+) {
+    if (typeof value === "number") {
+        var numericIndex =
+            Math.floor(value);
+
+        if (
+            numericIndex >= 0 &&
+            numericIndex < options.length
+        ) {
+            return options[numericIndex];
+        }
+
+        throw new Error(
+            "Invalid " +
+            label +
+            " index: " +
+            value
+        );
+    }
+
+    var text =
+        String(value).trim();
+
+    var exactIndex =
+        options.indexOf(text);
+
+    if (exactIndex >= 0) {
+        return options[exactIndex];
+    }
+
+    var parsed =
+        Number(text);
+
+    if (
+        isFinite(parsed) &&
+        Math.floor(parsed) === parsed &&
+        parsed >= 0 &&
+        parsed < options.length
+    ) {
+        return options[parsed];
+    }
+
+    throw new Error(
+        "Could not resolve " +
+        label +
+        ": " +
+        text
+    );
+}
+
+function resolveMelodyTrack(value) {
+    var selectedLabel =
+        resolveIndexedOption(
+            value,
+            trackLabels,
+            "melody track"
+        );
+
+    var index =
+        trackLabels.indexOf(selectedLabel);
+
+    if (index < 0) {
+        throw new Error(
+            "Could not resolve the melody track."
+        );
+    }
+
+    return midiTracks[index];
+}
+
+function resolveHarmonyTrack(value) {
+    if (
+        value === null ||
+        value === undefined
+    ) {
+        return null;
+    }
+
+    if (
+        typeof value === "number" &&
+        Math.floor(value) === 0
+    ) {
+        return null;
+    }
+
+    var text =
+        String(value).trim();
+
+    if (
+        text === "" ||
+        text === "(none)"
+    ) {
+        return null;
+    }
+
+    // Harmony options have "(none)" at index zero.
+    // Numeric 1 therefore means the first MIDI track.
+    if (
+        typeof value === "number" ||
+        /^[0-9]+$/.test(text)
+    ) {
+        var numeric =
+            Number(value);
+
+        if (
+            typeof value !== "number" &&
+            !isFinite(numeric)
+        ) {
+            throw new Error(
+                "Could not resolve harmony track: " +
+                text
+            );
+        }
+
+        if (numeric === 0) {
+            return null;
+        }
+
+        var midiIndex =
+            numeric - 1;
+
+        if (
+            midiIndex >= 0 &&
+            midiIndex < midiTracks.length
+        ) {
+            return midiTracks[midiIndex];
+        }
+
+        throw new Error(
+            "Harmony track index is out of range: " +
+            text
+        );
+    }
+
+    var labelIndex =
+        trackLabels.indexOf(text);
+
+    if (labelIndex >= 0) {
+        return midiTracks[labelIndex];
+    }
+
+    throw new Error(
+        "Could not resolve harmony track: " +
+        text
+    );
+}
+
+var melodyTrack =
+    resolveMelodyTrack(setup.melodyTrack);
+
+var harmonyTrack =
+    resolveHarmonyTrack(setup.harmonyTrack);
+
+
+// ------------------------------------------------------------
+// RESOLVE MUSICAL SETTINGS
+// ------------------------------------------------------------
+
+var keyOptions = [
+    "C", "Db", "D", "Eb", "E", "F",
+    "Gb", "G", "Ab", "A", "Bb", "B"
+];
+
+var modeOptions = [
+    "major",
+    "minor",
+    "dorian",
+    "mixolydian"
+];
+
+var selectedKey =
+    resolveIndexedOption(
+        setup.key,
+        keyOptions,
+        "key"
+    );
+
+var selectedMode =
+    resolveIndexedOption(
+        setup.mode,
+        modeOptions,
+        "mode"
+    );
+
+var tempo =
+    Number(setup.tempo);
+
+var numerator =
+    Number(setup.numerator);
+
+var denominator =
+    Number(setup.denominator);
+
+if (!isFinite(tempo) || tempo <= 0) {
+    throw new Error(
+        "Tempo must be greater than zero."
+    );
+}
+
+if (
+    !isFinite(numerator) ||
+    numerator <= 0 ||
+    !isFinite(denominator) ||
+    denominator <= 0
+) {
+    throw new Error(
+        "Invalid time signature."
+    );
+}
+
+var beatsPerBar =
+    numerator * 4 / denominator;
+
+var secondsPerBeat =
+    60 / tempo;
+
+var title =
+    String(setup.title || "");
+
+
+// ------------------------------------------------------------
+// READ MIDI NOTES
+// ------------------------------------------------------------
+
+function readTrackNotes(track) {
+    var clips =
+        wf.getClips(track, "midi");
+
+    var notes = [];
+
+    clips.forEach(function (clip) {
+        var clipStartBeats =
+            wf.getStartTime(clip) /
+            secondsPerBeat;
+
+        wf.readMidiNotes(clip).forEach(function (note) {
+            notes.push({
+                pitch: note.pitch,
+                start:
+                    clipStartBeats + note.start,
+                duration: note.duration,
+                velocity:
+                    typeof note.velocity === "number"
+                        ? note.velocity
+                        : 100
+            });
+        });
+    });
+
+    notes.sort(function (a, b) {
+        return a.start - b.start;
+    });
+
+    return notes;
+}
+
+var melodyNotes =
+    readTrackNotes(melodyTrack);
+
+var harmonyNotes =
+    harmonyTrack
+        ? readTrackNotes(harmonyTrack)
+        : [];
+
+if (melodyNotes.length === 0) {
+    throw new Error(
+        "The selected melody track contains no MIDI notes."
+    );
+}
+
+
+// ------------------------------------------------------------
+// LILYPOND PITCH HELPERS
+// ------------------------------------------------------------
+
+var flatNames = [
+    "c", "des", "d", "es",
+    "e", "f", "ges", "g",
+    "as", "a", "bes", "b"
+];
+
+var sharpNames = [
+    "c", "cis", "d", "dis",
+    "e", "f", "fis", "g",
+    "gis", "a", "ais", "b"
+];
+
+var flatKeys = {
+    Db: true,
+    Eb: true,
+    Gb: true,
+    Ab: true,
+    Bb: true
+};
+
+var pitchNames =
+    flatKeys[selectedKey]
+        ? flatNames
+        : sharpNames;
+
+function pitchClass(midi) {
+    var result =
+        midi % 12;
+
+    return result < 0
+        ? result + 12
+        : result;
+}
+
+function relativePitch(midi, previous) {
+    var name =
+        pitchNames[pitchClass(midi)];
+
+    var octave =
+        Math.floor(midi / 12) - 1;
+
+    var previousOctave =
+        Math.floor(previous / 12) - 1;
+
+    var marks = "";
+
+    if (octave > previousOctave) {
+        for (
+            var up = 0;
+            up < octave - previousOctave;
+            ++up
+        ) {
+            marks += "'";
+        }
+    } else if (octave < previousOctave) {
+        for (
+            var down = 0;
+            down < previousOctave - octave;
+            ++down
+        ) {
+            marks += ",";
+        }
+    }
+
+    return name + marks;
+}
+
+
+// ------------------------------------------------------------
+// LILYPOND DURATION HELPERS
+// ------------------------------------------------------------
+
+var durationChoices = [
+    { beats: 4, token: "1" },
+    { beats: 3, token: "2." },
+    { beats: 2, token: "2" },
+    { beats: 1.5, token: "4." },
+    { beats: 1, token: "4" },
+    { beats: 0.75, token: "8." },
+    { beats: 0.5, token: "8" },
+    { beats: 0.375, token: "16." },
+    { beats: 0.25, token: "16" },
+    { beats: 0.125, token: "32" }
+];
+
+function durationToken(beats, warnings) {
+    var best =
+        durationChoices[0];
+
+    var smallestError =
+        Infinity;
+
+    durationChoices.forEach(function (choice) {
+        var error =
+            Math.abs(choice.beats - beats);
+
+        if (error < smallestError) {
+            best = choice;
+            smallestError = error;
+        }
+    });
+
+    if (smallestError > 0.0001) {
+        warnings.push(
+            "Rounded " +
+            beats +
+            " beats to " +
+            best.token +
+            "."
+        );
+    }
+
+    return best.token;
+}
+
+function formatMusic(notes, clef, warnings) {
+    var tokens = [];
+    var currentBar = 0;
+    var previousPitch =
+        notes.length > 0
+            ? notes[0].pitch
+            : 60;
+
+    notes.forEach(function (note) {
+        var noteBar =
+            Math.floor(
+                note.start / beatsPerBar
+            );
+
+        while (currentBar < noteBar) {
+            tokens.push("|");
+            currentBar++;
+        }
+
+        tokens.push(
+            relativePitch(
+                note.pitch,
+                previousPitch
+            ) +
+            durationToken(
+                note.duration,
+                warnings
+            )
+        );
+
+        previousPitch =
+            note.pitch;
+    });
+
+    return tokens.join(" ");
+}
+
+
+// ------------------------------------------------------------
+// CHORD INFERENCE
+// ------------------------------------------------------------
+
+var chordRoots = [
+    "c", "des", "d", "es",
+    "e", "f", "ges", "g",
+    "as", "a", "bes", "b"
+];
+
+function notesInBar(notes, bar) {
+    var start =
+        bar * beatsPerBar;
+
+    var end =
+        start + beatsPerBar;
+
+    return notes.filter(function (note) {
+        return (
+            note.start < end &&
+            note.start + note.duration > start
+        );
+    });
+}
+
+function uniquePitchClasses(notes) {
+    var result = [];
+
+    notes.forEach(function (note) {
+        var pc =
+            pitchClass(note.pitch);
+
+        if (result.indexOf(pc) < 0) {
+            result.push(pc);
+        }
+    });
+
+    return result;
+}
+
+function inferChord(notes) {
+    var pcs =
+        uniquePitchClasses(notes);
+
+    if (pcs.length === 0) {
+        return "s1";
+    }
+
+    var templates = [
+        { suffix: "", intervals: [0, 4, 7] },
+        { suffix: ":m", intervals: [0, 3, 7] },
+        { suffix: ":7", intervals: [0, 4, 7, 10] },
+        { suffix: ":m7", intervals: [0, 3, 7, 10] },
+        { suffix: ":dim", intervals: [0, 3, 6] }
+    ];
+
+    var bestRoot =
+        pcs[0];
+
+    var bestSuffix =
+        "";
+
+    var bestScore =
+        -Infinity;
+
+    pcs.forEach(function (root) {
+        templates.forEach(function (template) {
+            var score = 0;
+
+            template.intervals.forEach(function (interval) {
+                var wanted =
+                    (root + interval) % 12;
+
+                score +=
+                    pcs.indexOf(wanted) >= 0
+                        ? 1
+                        : -1;
+            });
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestRoot = root;
+                bestSuffix =
+                    template.suffix;
+            }
+        });
+    });
+
+    return (
+        chordRoots[bestRoot] +
+        bestSuffix +
+        "1"
+    );
+}
+
+
+// ------------------------------------------------------------
+// FORMAT OUTPUT
+// ------------------------------------------------------------
+
+var warnings = [];
+
+var lastBeat =
+    melodyNotes.reduce(function (latest, note) {
+        return Math.max(
+            latest,
+            note.start + note.duration
+        );
+    }, 0);
+
+var barCount =
+    Math.ceil(lastBeat / beatsPerBar);
+
+var melodyBody =
+    formatMusic(
+        melodyNotes,
+        "treble",
+        warnings
+    );
+
+var chordBody = "";
+
+if (harmonyTrack) {
+    var chordTokens = [];
+
+    for (
+        var bar = 0;
+        bar < barCount;
+        ++bar
+    ) {
+        chordTokens.push(
+            inferChord(
+                notesInBar(harmonyNotes, bar)
+            )
+        );
+    }
+
+    chordBody =
+        `
+
+chordNames = \\chordmode {
+  \\global
+  ${chordTokens.join(" ")}
+}`;
+}
+
+var titleText =
+    title.length > 0
+        ? title
+        : "";
+
+var lilypond =
+`\\version "2.26.0"
+
+\\header {
+  title = "${titleText}"
+}
+
+global = {
+  \\time ${numerator}/${denominator}
+  \\key ${selectedKey.toLowerCase()} \\${selectedMode}
   \\tempo 4=${Math.round(tempo)}
-}`;
-var chordText=ht?`\n\nchordNames = \\chordmode {
+}${chordBody}
+
+melody = \\relative c'' {
   \\global
-  ${chords.join(" ")}
-}`:"";
-var melodyText=`\n\nmelody = \\relative c'' {
-  \\global
-  ${tokens.join(" ")}
-}`;
-var lilypond=globalText+chordText+melodyText+NL;
-var intended="Exported/"+String(setup.filename);
-var output=wf.showDialog({title:"VHS — LilyPond output — copy source",message:"The formatted LilyPond source is the final field. Copy it to the Exported folder as the filename shown.",fields:[
-{id:"path",type:"text",label:"Intended path",value:intended},
-{id:"source",type:"text",label:"Formatted LilyPond source (copy)",value:lilypond}
-],buttons:["Close"]});
-({status:"SUCCESS — formatted LilyPond text generated",scriptName:"VHS — Export MIDI to LilyPond — Formatted Output v0.8",melodyTrack:wf.getName(mt),harmonyTrack:ht?wf.getName(ht):"(none)",melodyNotes:mn.length,harmonyNotes:hn.length,bars:bars,intendedPath:intended,fileSaved:false,folderOpened:false,warnings:warnings,lilypond:lilypond,note:"The output field is last. Copy the source manually; the verified API does not provide arbitrary text-file writing."});
+  \\clef treble
+  ${melodyBody}
+}
+
+words = \\lyricmode {
+  
+}
+
+\\score {
+  <<
+    \\new ChordNames \\chordNames
+    \\new FretBoards \\chordNames
+    \\new Staff { \\melody }
+    \\addlyrics { \\words }
+  >>
+  \\layout { }
+  \\midi { }
+}
+
+\\score {
+  <<
+    \\new ChordNames \\chordNames
+    \\new FretBoards \\chordNames
+    \\new Staff { \\melody }
+    \\addlyrics { \\words }
+  >>
+  \\layout { }
+  \\midi { }
+}
+`;
+
+
+// ------------------------------------------------------------
+// COPY OUTPUT DIALOG
+// ------------------------------------------------------------
+
+var output = wf.showDialog({
+    title: "VHS — Copy Formatted LilyPond Lead Sheet",
+
+    message:
+        "Copy the complete formatted text from the field below. " +
+        "Save it manually as a .ly file.",
+
+    fields: [
+        {
+            id: "source",
+            type: "text",
+            label: "Formatted LilyPond source",
+            value: lilypond
+        }
+    ],
+
+    buttons: ["Close"]
+});
+
+if (
+    output === null ||
+    output === undefined
+) {
+    throw new Error(
+        "The LilyPond output window was closed."
+    );
+}
+
+wf.showMessage(
+    "SUCCESS — LilyPond lead sheet generated.\n\n" +
+    "Melody: " +
+    wf.getName(melodyTrack) +
+    "\nHarmony: " +
+    (
+        harmonyTrack
+            ? wf.getName(harmonyTrack)
+            : "(none)"
+    ) +
+    "\nNotes: " +
+    melodyNotes.length +
+    "\nBars: " +
+    barCount
+);
+
+
+// ------------------------------------------------------------
+// FINAL RESULT
+// ------------------------------------------------------------
+
+({
+    status:
+        "SUCCESS — Formatted LilyPond lead sheet generated",
+
+    scriptName:
+        "VHS — Export MIDI Lead Sheet LilyPond — Finished v0.4",
+
+    melodyTrack:
+        wf.getName(melodyTrack),
+
+    harmonyTrack:
+        harmonyTrack
+            ? wf.getName(harmonyTrack)
+            : "(none)",
+
+    melodyNotes:
+        melodyNotes.length,
+
+    harmonyNotes:
+        harmonyNotes.length,
+
+    bars:
+        barCount,
+
+    warnings:
+        warnings,
+
+    fileSaved:
+        false,
+
+    lilypond:
+        lilypond
+});
