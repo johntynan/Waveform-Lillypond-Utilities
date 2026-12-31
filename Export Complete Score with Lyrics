@@ -1,0 +1,230 @@
+// ============================================================
+// Export Complete Score with Lyrics — Lyric Melody v0.8
+// Global Waveform script. Does not modify the Edit.
+//
+// The lyric carrier is independent from the musical parts.
+// Choose a MIDI lyric track, or choose the fallback option.
+// The fallback creates one quarter-note lyricMelody note per
+// lyric token. A selected MIDI lyric track is recommended.
+// ============================================================
+
+var allTracks = wf.getTracks("audio");
+var midiTracks = allTracks.filter(function (track) {
+    return wf.getClips(track, "midi").length > 0;
+});
+if (midiTracks.length === 0) throw new Error("No MIDI-containing tracks were found.");
+
+var trackLabels = midiTracks.map(function (track, index) {
+    return "[" + index + "] " + wf.getName(track);
+});
+var lyricLabels = ["(none — create lyricMelody fallback)"].concat(trackLabels);
+var keyOptions = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+var modeOptions = ["major", "minor", "dorian", "mixolydian"];
+var clefOptions = ["treble", "alto", "tenor", "bass"];
+var identifiers = ["partOneMusic", "partTwoMusic", "partThreeMusic", "partFourMusic", "partFiveMusic", "partSixMusic", "partSevenMusic", "partEightMusic"];
+
+function resolveOption(value, options, label) {
+    if (value === null || value === undefined) throw new Error("No " + label + " was selected.");
+    if (typeof value === "number") {
+        var n = Math.floor(value);
+        if (n >= 0 && n < options.length) return options[n];
+    }
+    var text = String(value).trim();
+    var exact = options.indexOf(text);
+    if (exact >= 0) return options[exact];
+    var parsed = Number(text);
+    if (isFinite(parsed) && Math.floor(parsed) === parsed && parsed >= 0 && parsed < options.length) return options[parsed];
+    throw new Error("Could not resolve " + label + ": " + text);
+}
+
+function resolveTrack(value, label) {
+    var text = String(value).trim();
+    var exact = trackLabels.indexOf(text);
+    if (exact >= 0) return midiTracks[exact];
+    var bracket = text.match(/^\[(\d+)\]/);
+    if (bracket) {
+        var bi = Number(bracket[1]);
+        if (bi >= 0 && bi < midiTracks.length) return midiTracks[bi];
+    }
+    var n = Number(value);
+    if (isFinite(n) && Math.floor(n) === n && n >= 0 && n < midiTracks.length) return midiTracks[n];
+    throw new Error("Could not resolve " + label + ": " + text);
+}
+
+function resolveLyricTrack(value) {
+    var text = String(value).trim();
+    if (!text || text.indexOf("(none") === 0) return null;
+    var n = Number(value);
+    if (isFinite(n) && Math.floor(n) === n) {
+        var index = n - 1;
+        if (index >= 0 && index < midiTracks.length) return midiTracks[index];
+    }
+    var labelIndex = trackLabels.indexOf(text);
+    return labelIndex >= 0 ? midiTracks[labelIndex] : null;
+}
+
+var setup = wf.showDialog({
+    title: "VHS — Complete Score with Lyrics — Setup",
+    message: "Choose the number of musical parts and an independent lyric MIDI source.",
+    fields: [
+        { id: "count", type: "text", label: "Number of musical MIDI tracks (1–8)", value: "4" },
+        { id: "lyricTrack", type: "combo", label: "Lyric MIDI track", value: lyricLabels[0], options: lyricLabels },
+        { id: "lyrics", type: "text", label: "Lyrics / syllables", value: "" },
+        { id: "cross", type: "toggle", label: "Display lyric melody with cross noteheads", value: true },
+        { id: "title", type: "text", label: "Score title", value: "" },
+        { id: "key", type: "combo", label: "Key", value: "C", options: keyOptions },
+        { id: "mode", type: "combo", label: "Mode", value: "major", options: modeOptions },
+        { id: "tempo", type: "text", label: "Tempo BPM", value: "60" },
+        { id: "numerator", type: "text", label: "Time-signature numerator", value: "4" },
+        { id: "denominator", type: "text", label: "Time-signature denominator", value: "4" }
+    ],
+    buttons: ["Cancel", "Continue"]
+});
+if (!setup || setup.button !== "Continue") throw new Error("Score setup cancelled.");
+
+var partCount = Number(setup.count);
+if (!isFinite(partCount) || partCount < 1 || partCount > 8 || Math.floor(partCount) !== partCount) throw new Error("Number of musical tracks must be an integer from 1 to 8.");
+var selectedKey = resolveOption(setup.key, keyOptions, "key");
+var selectedMode = resolveOption(setup.mode, modeOptions, "mode");
+var tempo = Number(setup.tempo);
+var numerator = Number(setup.numerator);
+var denominator = Number(setup.denominator);
+if (!isFinite(tempo) || tempo <= 0) throw new Error("Tempo must be greater than zero.");
+if (!isFinite(numerator) || numerator <= 0 || !isFinite(denominator) || denominator <= 0) throw new Error("Invalid time signature.");
+var secondsPerBeat = 60 / tempo;
+var beatsPerBar = numerator * 4 / denominator;
+var lyricTrack = resolveLyricTrack(setup.lyricTrack);
+var lyricText = String(setup.lyrics || "").trim();
+var lyricTokens = lyricText ? lyricText.split(/\s+/) : [];
+var showCross = setup.cross === true || setup.cross === 1 || String(setup.cross).toLowerCase() === "true" || String(setup.cross) === "1";
+
+var voices = [];
+for (var vi = 0; vi < partCount; ++vi) {
+    var partDialog = wf.showDialog({
+        title: "VHS — Configure Score Part " + (vi + 1) + " of " + partCount,
+        message: "Choose the MIDI source, clef and displayed staff name.",
+        fields: [
+            { id: "track", type: "combo", label: "MIDI source track", value: trackLabels[Math.min(vi, trackLabels.length - 1)], options: trackLabels },
+            { id: "clef", type: "combo", label: "Clef", value: clefOptions[Math.min(vi, 3)], options: clefOptions },
+            { id: "name", type: "text", label: "Displayed staff name", value: "" }
+        ],
+        buttons: ["Cancel", "Continue"]
+    });
+    if (!partDialog || partDialog.button !== "Continue") throw new Error("Score part configuration cancelled.");
+    var sourceTrack = resolveTrack(partDialog.track, "score MIDI track");
+    var displayName = String(partDialog.name || "").trim() || wf.getName(sourceTrack);
+    voices.push({ track: sourceTrack, clef: resolveOption(partDialog.clef, clefOptions, "clef"), displayName: displayName, identifier: identifiers[vi] });
+}
+
+function readTrack(track) {
+    var notes = [];
+    wf.getClips(track, "midi").forEach(function (clip) {
+        var clipStart = wf.getStartTime(clip) / secondsPerBeat;
+        wf.readMidiNotes(clip).forEach(function (note) {
+            notes.push({ pitch: note.pitch, start: clipStart + note.start, duration: note.duration, velocity: typeof note.velocity === "number" ? note.velocity : 100 });
+        });
+    });
+    notes.sort(function (a, b) { return a.start - b.start; });
+    return notes;
+}
+
+voices.forEach(function (voice) {
+    voice.notes = readTrack(voice.track);
+    if (!voice.notes.length) throw new Error("No MIDI notes found for " + voice.displayName + ".");
+});
+
+var lyricNotes = lyricTrack ? readTrack(lyricTrack) : [];
+var warnings = [];
+if (!lyricTrack && lyricTokens.length) {
+    for (var li = 0; li < lyricTokens.length; ++li) lyricNotes.push({ pitch: 69, start: li, duration: 1, velocity: 100 });
+    warnings.push("No lyric MIDI track selected; lyricMelody uses one quarter note per lyric token.");
+}
+
+function quantize(value) { return Math.round(value * 4) / 4; }
+var flatNames = ["c", "des", "d", "es", "e", "f", "ges", "g", "as", "a", "bes", "b"];
+var sharpNames = ["c", "cis", "d", "dis", "e", "f", "fis", "g", "gis", "a", "ais", "b"];
+var flatKeys = { Db: true, Eb: true, Gb: true, Ab: true, Bb: true };
+var pitchNames = flatKeys[selectedKey] ? flatNames : sharpNames;
+function pitchClass(midi) { var p = midi % 12; return p < 0 ? p + 12 : p; }
+function absolutePitch(midi) {
+    var octave = Math.floor(midi / 12) - 1;
+    var marks = "";
+    if (octave >= 4) for (var u = 0; u < octave - 3; ++u) marks += "'";
+    else for (var d = 0; d < 3 - octave; ++d) marks += ",";
+    return pitchNames[pitchClass(midi)] + marks;
+}
+var durations = [{ beats: 4, token: "1" }, { beats: 3, token: "2." }, { beats: 2, token: "2" }, { beats: 1.5, token: "4." }, { beats: 1, token: "4" }, { beats: 0.75, token: "8." }, { beats: 0.5, token: "8" }, { beats: 0.375, token: "16." }, { beats: 0.25, token: "16" }, { beats: 0.125, token: "32" }];
+function durationParts(beats) {
+    var left = quantize(beats), result = [];
+    while (left > 0.001) {
+        var choice = durations[durations.length - 1];
+        for (var i = 0; i < durations.length; ++i) if (durations[i].beats <= left + 0.001) { choice = durations[i]; break; }
+        result.push(choice); left -= choice.beats;
+    }
+    return result;
+}
+function formatMusic(notes) {
+    var events = [];
+    notes.forEach(function (note) {
+        var start = quantize(note.start), end = quantize(note.start + note.duration);
+        if (end <= start) return;
+        var cursor = start;
+        while (cursor < end - 0.001) {
+            var barEnd = (Math.floor(cursor / beatsPerBar) + 1) * beatsPerBar;
+            var segmentEnd = Math.min(end, barEnd);
+            events.push({ start: cursor, end: segmentEnd, pitch: note.pitch, tied: segmentEnd < end });
+            cursor = segmentEnd;
+        }
+    });
+    events.sort(function (a, b) { return a.start - b.start; });
+    var tokens = [], eventIndex = 0, finalBeat = events.length ? events[events.length - 1].end : 0, bars = Math.max(1, Math.ceil(finalBeat / beatsPerBar));
+    for (var bar = 0; bar < bars; ++bar) {
+        var position = bar * beatsPerBar, barEnd = position + beatsPerBar;
+        while (position < barEnd - 0.001) {
+            while (eventIndex < events.length && events[eventIndex].end <= position + 0.001) ++eventIndex;
+            var event = eventIndex < events.length ? events[eventIndex] : null;
+            if (!event || event.start >= barEnd - 0.001 || event.start > position + 0.001) {
+                var restEnd = event && event.start < barEnd ? event.start : barEnd;
+                durationParts(restEnd - position).forEach(function (part) { tokens.push("r" + part.token); });
+                position = restEnd; continue;
+            }
+            if (event.start < position - 0.001) { warnings.push("Overlapping notes near beat " + event.start + "."); ++eventIndex; continue; }
+            var parts = durationParts(event.end - event.start);
+            parts.forEach(function (part, index) { tokens.push(absolutePitch(event.pitch) + part.token + ((index < parts.length - 1 || event.tied) ? " ~" : "")); });
+            position = event.end;
+        }
+        tokens.push("|");
+    }
+    return tokens.join(" ");
+}
+function escapeLily(text) { return String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"'); }
+function notesInBar(notes, bar) { var start = bar * beatsPerBar, end = start + beatsPerBar; return notes.filter(function (n) { return n.start < end && n.start + n.duration > start; }); }
+function chordName(notes) {
+    if (!notes.length) return "s" + (beatsPerBar === 3 ? "2." : beatsPerBar === 2 ? "2" : "1") + " |";
+    var pcs = [], roots = ["c", "des", "d", "es", "e", "f", "ges", "g", "as", "a", "bes", "b"];
+    notes.forEach(function (n) { var p = pitchClass(n.pitch); if (pcs.indexOf(p) < 0) pcs.push(p); });
+    var templates = [{ suffix: "", ints: [0, 4, 7] }, { suffix: ":m", ints: [0, 3, 7] }, { suffix: ":7", ints: [0, 4, 7, 10] }, { suffix: ":m7", ints: [0, 3, 7, 10] }, { suffix: ":dim", ints: [0, 3, 6] }];
+    var bestRoot = pcs[0], bestSuffix = "", bestScore = -Infinity;
+    pcs.forEach(function (root) { templates.forEach(function (t) { var score = 0; t.ints.forEach(function (x) { score += pcs.indexOf((root + x) % 12) >= 0 ? 1 : -1; }); if (score > bestScore) { bestScore = score; bestRoot = root; bestSuffix = t.suffix; } }); });
+    return roots[bestRoot] + bestSuffix + " " + (beatsPerBar === 3 ? "2." : beatsPerBar === 2 ? "2" : "1") + " |";
+}
+
+var allScoreNotes = [];
+voices.forEach(function (v) { allScoreNotes = allScoreNotes.concat(v.notes); });
+var lastBeat = allScoreNotes.reduce(function (latest, n) { return Math.max(latest, n.start + n.duration); }, 0);
+var barCount = Math.max(1, Math.ceil(lastBeat / beatsPerBar));
+var chordLines = [];
+for (var bar = 0; bar < barCount; ++bar) chordLines.push(chordName(notesInBar(allScoreNotes, bar)));
+
+var lyricBody = formatMusic(lyricNotes);
+var lyricOverride = showCross ? "  \\override NoteHead.style = #'cross\n" : "";
+var lines = [
+    "\\version \"2.26.0\"", "", "\\header {", "  title = \"" + escapeLily(setup.title || "") + "\"", "}", "", "global = {", "  \\time " + numerator + "/" + denominator, "  \\key " + selectedKey.toLowerCase() + " \\" + selectedMode, "  \\tempo 4=" + Math.round(tempo), "}", "", "chordNames = \\chordmode {", "  \\global", "  " + chordLines.join("\n  "), "}", "", "lyricMelody = {", "  \\global", "  \\clef treble", lyricOverride + "  " + lyricBody, "}", "", "words = \\lyricmode {", "  " + lyricTokens.join(" "), "}", "", "\\score {", "  <<", "    \\new PianoStaff <<", "      \\new Staff \\with { instrumentName = \"Lyrics\" } { \\new Voice = \"lyricVoice\" { \\lyricMelody } }", "      \\new Lyrics \\lyricsto \"lyricVoice\" { \\words }"];
+voices.forEach(function (voice) { lines.push("      \\new Staff \\with { instrumentName = \"" + escapeLily(voice.displayName) + "\" } {", "        \\global", "        \\clef " + voice.clef, "        " + formatMusic(voice.notes), "      }"); });
+lines.push("    >>", "  >>", "  \\layout { }", "  \\midi { }", "}", "");
+var lilypond = lines.join("\n");
+
+var output = wf.showDialog({ title: "VHS — Copy Complete Score with Lyrics", message: "Copy the formatted LilyPond source below into a .ly file.", fields: [{ id: "source", type: "text", label: "Formatted LilyPond source", value: lilypond }], buttons: ["Close"] });
+if (!output) throw new Error("LilyPond output dialog was closed.");
+
+({ status: "SUCCESS — Complete score generated", scriptName: "VHS — Export Complete Score with Lyrics — Lyric Melody v0.8", lyricSource: lyricTrack ? wf.getName(lyricTrack) : "Generated quarter-note fallback", lyricMelodyIdentifier: "lyricMelody", crossNoteheads: showCross, lyricTokens: lyricTokens.length, parts: voices.map(function (v) { return { name: v.displayName, source: wf.getName(v.track), clef: v.clef, notes: v.notes.length }; }), bars: barCount, warnings: warnings, fileSaved: false, lilypond: lilypond });
