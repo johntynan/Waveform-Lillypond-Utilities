@@ -1,745 +1,114 @@
-// ============================================================
-// Export MIDI Lead Sheet LilyPond — Finished v0.4
-//
-// Complete, self-contained Waveform script.
-//
-// Creates formatted LilyPond lead-sheet text from:
-//   1. A melody MIDI track
-//   2. An optional harmony/chord MIDI track
-//
-// The generated source is displayed in a final copy field.
-// It is also returned in the result object.
-//
-// Waveform's confirmed API does not write arbitrary text files,
-// so the generated .ly text must be copied manually.
-// ============================================================
+// Export MIDI Lead Sheet LilyPond — Dialog v0.7
+// Complete saved global script. Use this library entry; ignore Assistant cards.
 
+const allTracks = wf.getTracks("audio");
+const midiTracks = allTracks.filter(track => wf.getClips(track, "midi").length > 0);
+if (midiTracks.length === 0) throw new Error("No MIDI-containing tracks were found.");
 
-// ------------------------------------------------------------
-// DISCOVER MIDI-CONTAINING TRACKS
-// ------------------------------------------------------------
+const trackLabels = midiTracks.map((track, i) => `[${i}] ${wf.getName(track)}`);
+const harmonyLabels = ["(none)", ...trackLabels];
+const keyOptions = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+const modeOptions = ["major", "minor", "dorian", "mixolydian"];
 
-var allTracks = wf.getTracks("audio");
-
-var midiTracks = allTracks.filter(function (track) {
-    return wf.getClips(track, "midi").length > 0;
+const setup = wf.showDialog({
+  title: "VHS — Export MIDI Lead Sheet LilyPond",
+  message: "Choose melody and optional harmony tracks.",
+  fields: [
+    { id: "melodyTrack", type: "combo", label: "Melody MIDI track", value: trackLabels[0], options: trackLabels },
+    { id: "harmonyTrack", type: "combo", label: "Harmony/chord MIDI track", value: harmonyLabels[harmonyLabels.length - 1], options: harmonyLabels },
+    { id: "title", type: "text", label: "Title", value: "" },
+    { id: "key", type: "combo", label: "Key", value: "C", options: keyOptions },
+    { id: "mode", type: "combo", label: "Mode", value: "major", options: modeOptions },
+    { id: "tempo", type: "text", label: "Tempo BPM", value: "55" },
+    { id: "numerator", type: "text", label: "Time-signature numerator", value: "4" },
+    { id: "denominator", type: "text", label: "Time-signature denominator", value: "4" }
+  ],
+  buttons: ["Cancel", "Generate"]
 });
-
-if (midiTracks.length === 0) {
-    throw new Error(
-        "No MIDI-containing tracks were found."
-    );
-}
-
-var trackLabels = midiTracks.map(function (track, index) {
-    return "[" + index + "] " + wf.getName(track);
-});
-
-var harmonyLabels = ["(none)"].concat(trackLabels);
-
-
-// ------------------------------------------------------------
-// SETUP DIALOG
-// ------------------------------------------------------------
-
-var setup = wf.showDialog({
-    title: "VHS — Export MIDI Lead Sheet LilyPond",
-
-    message:
-        "Choose a melody track and optional harmony/chord track. " +
-        "The first MIDI track and last MIDI track are used as defaults.",
-
-    fields: [
-        {
-            id: "melodyTrack",
-            type: "combo",
-            label: "Melody MIDI track",
-            value: trackLabels[0],
-            options: trackLabels
-        },
-
-        {
-            id: "harmonyTrack",
-            type: "combo",
-            label: "Harmony/chord MIDI track",
-            value:
-                midiTracks.length > 1
-                    ? trackLabels[trackLabels.length - 1]
-                    : "(none)",
-            options: harmonyLabels
-        },
-
-        {
-            id: "title",
-            type: "text",
-            label: "Title",
-            value: ""
-        },
-
-        {
-            id: "key",
-            type: "combo",
-            label: "Key",
-            value: "C",
-            options: [
-                "C", "Db", "D", "Eb", "E", "F",
-                "Gb", "G", "Ab", "A", "Bb", "B"
-            ]
-        },
-
-        {
-            id: "mode",
-            type: "combo",
-            label: "Mode",
-            value: "major",
-            options: [
-                "major",
-                "minor",
-                "dorian",
-                "mixolydian"
-            ]
-        },
-
-        {
-            id: "tempo",
-            type: "text",
-            label: "Tempo BPM",
-            value: "55"
-        },
-
-        {
-            id: "numerator",
-            type: "text",
-            label: "Time-signature numerator",
-            value: "4"
-        },
-
-        {
-            id: "denominator",
-            type: "text",
-            label: "Time-signature denominator",
-            value: "4"
-        }
-    ],
-
-    buttons: ["Cancel", "Generate"]
-});
-
-if (
-    setup === null ||
-    setup === undefined ||
-    setup.button !== "Generate"
-) {
-    throw new Error(
-        "LilyPond lead-sheet export cancelled."
-    );
-}
-
-
-// ------------------------------------------------------------
-// RESOLVE COMBO VALUES
-// ------------------------------------------------------------
-
-function resolveIndexedOption(
-    value,
-    options,
-    label
-) {
-    if (typeof value === "number") {
-        var numericIndex =
-            Math.floor(value);
-
-        if (
-            numericIndex >= 0 &&
-            numericIndex < options.length
-        ) {
-            return options[numericIndex];
-        }
-
-        throw new Error(
-            "Invalid " +
-            label +
-            " index: " +
-            value
-        );
-    }
-
-    var text =
-        String(value).trim();
-
-    var exactIndex =
-        options.indexOf(text);
-
-    if (exactIndex >= 0) {
-        return options[exactIndex];
-    }
-
-    var parsed =
-        Number(text);
-
-    if (
-        isFinite(parsed) &&
-        Math.floor(parsed) === parsed &&
-        parsed >= 0 &&
-        parsed < options.length
-    ) {
-        return options[parsed];
-    }
-
-    throw new Error(
-        "Could not resolve " +
-        label +
-        ": " +
-        text
-    );
-}
-
-function resolveMelodyTrack(value) {
-    var selectedLabel =
-        resolveIndexedOption(
-            value,
-            trackLabels,
-            "melody track"
-        );
-
-    var index =
-        trackLabels.indexOf(selectedLabel);
-
-    if (index < 0) {
-        throw new Error(
-            "Could not resolve the melody track."
-        );
-    }
-
-    return midiTracks[index];
-}
-
-function resolveHarmonyTrack(value) {
-    if (
-        value === null ||
-        value === undefined
-    ) {
-        return null;
-    }
-
-    if (
-        typeof value === "number" &&
-        Math.floor(value) === 0
-    ) {
-        return null;
-    }
-
-    var text =
-        String(value).trim();
-
-    if (
-        text === "" ||
-        text === "(none)"
-    ) {
-        return null;
-    }
-
-    // Harmony options have "(none)" at index zero.
-    // Numeric 1 therefore means the first MIDI track.
-    if (
-        typeof value === "number" ||
-        /^[0-9]+$/.test(text)
-    ) {
-        var numeric =
-            Number(value);
-
-        if (
-            typeof value !== "number" &&
-            !isFinite(numeric)
-        ) {
-            throw new Error(
-                "Could not resolve harmony track: " +
-                text
-            );
-        }
-
-        if (numeric === 0) {
-            return null;
-        }
-
-        var midiIndex =
-            numeric - 1;
-
-        if (
-            midiIndex >= 0 &&
-            midiIndex < midiTracks.length
-        ) {
-            return midiTracks[midiIndex];
-        }
-
-        throw new Error(
-            "Harmony track index is out of range: " +
-            text
-        );
-    }
-
-    var labelIndex =
-        trackLabels.indexOf(text);
-
-    if (labelIndex >= 0) {
-        return midiTracks[labelIndex];
-    }
-
-    throw new Error(
-        "Could not resolve harmony track: " +
-        text
-    );
-}
-
-var melodyTrack =
-    resolveMelodyTrack(setup.melodyTrack);
-
-var harmonyTrack =
-    resolveHarmonyTrack(setup.harmonyTrack);
-
-
-// ------------------------------------------------------------
-// RESOLVE MUSICAL SETTINGS
-// ------------------------------------------------------------
-
-var keyOptions = [
-    "C", "Db", "D", "Eb", "E", "F",
-    "Gb", "G", "Ab", "A", "Bb", "B"
-];
-
-var modeOptions = [
-    "major",
-    "minor",
-    "dorian",
-    "mixolydian"
-];
-
-var selectedKey =
-    resolveIndexedOption(
-        setup.key,
-        keyOptions,
-        "key"
-    );
-
-var selectedMode =
-    resolveIndexedOption(
-        setup.mode,
-        modeOptions,
-        "mode"
-    );
-
-var tempo =
-    Number(setup.tempo);
-
-var numerator =
-    Number(setup.numerator);
-
-var denominator =
-    Number(setup.denominator);
-
-if (!isFinite(tempo) || tempo <= 0) {
-    throw new Error(
-        "Tempo must be greater than zero."
-    );
-}
-
-if (
-    !isFinite(numerator) ||
-    numerator <= 0 ||
-    !isFinite(denominator) ||
-    denominator <= 0
-) {
-    throw new Error(
-        "Invalid time signature."
-    );
-}
-
-var beatsPerBar =
-    numerator * 4 / denominator;
-
-var secondsPerBeat =
-    60 / tempo;
-
-var title =
-    String(setup.title || "");
-
-
-// ------------------------------------------------------------
-// READ MIDI NOTES
-// ------------------------------------------------------------
-
-function readTrackNotes(track) {
-    var clips =
-        wf.getClips(track, "midi");
-
-    var notes = [];
-
-    clips.forEach(function (clip) {
-        var clipStartBeats =
-            wf.getStartTime(clip) /
-            secondsPerBeat;
-
-        wf.readMidiNotes(clip).forEach(function (note) {
-            notes.push({
-                pitch: note.pitch,
-                start:
-                    clipStartBeats + note.start,
-                duration: note.duration,
-                velocity:
-                    typeof note.velocity === "number"
-                        ? note.velocity
-                        : 100
-            });
-        });
-    });
-
-    notes.sort(function (a, b) {
-        return a.start - b.start;
-    });
-
-    return notes;
-}
-
-var melodyNotes =
-    readTrackNotes(melodyTrack);
-
-var harmonyNotes =
-    harmonyTrack
-        ? readTrackNotes(harmonyTrack)
-        : [];
-
-if (melodyNotes.length === 0) {
-    throw new Error(
-        "The selected melody track contains no MIDI notes."
-    );
-}
-
-
-// ------------------------------------------------------------
-// LILYPOND PITCH HELPERS
-// ------------------------------------------------------------
-
-var flatNames = [
-    "c", "des", "d", "es",
-    "e", "f", "ges", "g",
-    "as", "a", "bes", "b"
-];
-
-var sharpNames = [
-    "c", "cis", "d", "dis",
-    "e", "f", "fis", "g",
-    "gis", "a", "ais", "b"
-];
-
-var flatKeys = {
-    Db: true,
-    Eb: true,
-    Gb: true,
-    Ab: true,
-    Bb: true
+if (!setup || setup.button !== "Generate") throw new Error("LilyPond lead-sheet export cancelled.");
+
+const optionValue = (value, options, label) => {
+  const text = String(value ?? "").trim();
+  const exact = options.indexOf(text);
+  if (exact >= 0) return options[exact];
+  const n = Number(text);
+  if (Number.isInteger(n) && n >= 0 && n < options.length) return options[n];
+  throw new Error(`Could not resolve ${label}: ${text}`);
 };
 
-var pitchNames =
-    flatKeys[selectedKey]
-        ? flatNames
-        : sharpNames;
+const resolveMelody = value => midiTracks[trackLabels.indexOf(optionValue(value, trackLabels, "melody MIDI track"))];
+const resolveHarmony = value => {
+  const text = String(value ?? "").trim();
+  if (!text || text === "(none)") return null;
+  const labelIndex = trackLabels.indexOf(text);
+  if (labelIndex >= 0) return midiTracks[labelIndex];
+  const n = Number(text);
+  if (Number.isInteger(n) && n >= 1 && n <= midiTracks.length) return midiTracks[n - 1];
+  if (Number.isInteger(n) && n >= 0 && n < midiTracks.length) return midiTracks[n];
+  throw new Error(`Could not resolve harmony MIDI track: ${text}`);
+};
 
-function pitchClass(midi) {
-    var result =
-        midi % 12;
+const melodyTrack = resolveMelody(setup.melodyTrack);
+const harmonyTrack = resolveHarmony(setup.harmonyTrack);
+const tempo = Number(setup.tempo);
+const numerator = Number(setup.numerator);
+const denominator = Number(setup.denominator);
+if (!Number.isFinite(tempo) || tempo <= 0 || !Number.isFinite(numerator) || numerator <= 0 || !Number.isFinite(denominator) || denominator <= 0) throw new Error("Invalid tempo or time signature.");
 
-    return result < 0
-        ? result + 12
-        : result;
-}
+const secondsPerBeat = 60 / tempo;
+const beatsPerBar = numerator * 4 / denominator;
+const readNotes = track => wf.getClips(track, "midi").flatMap(clip => wf.readMidiNotes(clip).map(note => ({ pitch: note.pitch, start: wf.getStartTime(clip) / secondsPerBeat + note.start, duration: note.duration }))).sort((a, b) => a.start - b.start);
+const melodyNotes = readNotes(melodyTrack);
+const harmonyNotes = harmonyTrack ? readNotes(harmonyTrack) : [];
+if (melodyNotes.length === 0) throw new Error("The selected melody track contains no MIDI notes.");
 
-function relativePitch(midi, previous) {
-    var name =
-        pitchNames[pitchClass(midi)];
-
-    var octave =
-        Math.floor(midi / 12) - 1;
-
-    var previousOctave =
-        Math.floor(previous / 12) - 1;
-
-    var marks = "";
-
-    if (octave > previousOctave) {
-        for (
-            var up = 0;
-            up < octave - previousOctave;
-            ++up
-        ) {
-            marks += "'";
-        }
-    } else if (octave < previousOctave) {
-        for (
-            var down = 0;
-            down < previousOctave - octave;
-            ++down
-        ) {
-            marks += ",";
-        }
-    }
-
-    return name + marks;
-}
-
-
-// ------------------------------------------------------------
-// LILYPOND DURATION HELPERS
-// ------------------------------------------------------------
-
-var durationChoices = [
-    { beats: 4, token: "1" },
-    { beats: 3, token: "2." },
-    { beats: 2, token: "2" },
-    { beats: 1.5, token: "4." },
-    { beats: 1, token: "4" },
-    { beats: 0.75, token: "8." },
-    { beats: 0.5, token: "8" },
-    { beats: 0.375, token: "16." },
-    { beats: 0.25, token: "16" },
-    { beats: 0.125, token: "32" }
-];
-
-function durationToken(beats, warnings) {
-    var best =
-        durationChoices[0];
-
-    var smallestError =
-        Infinity;
-
-    durationChoices.forEach(function (choice) {
-        var error =
-            Math.abs(choice.beats - beats);
-
-        if (error < smallestError) {
-            best = choice;
-            smallestError = error;
-        }
-    });
-
-    if (smallestError > 0.0001) {
-        warnings.push(
-            "Rounded " +
-            beats +
-            " beats to " +
-            best.token +
-            "."
-        );
-    }
-
-    return best.token;
-}
-
-function formatMusic(notes, clef, warnings) {
-    var tokens = [];
-    var currentBar = 0;
-    var previousPitch =
-        notes.length > 0
-            ? notes[0].pitch
-            : 60;
-
-    notes.forEach(function (note) {
-        var noteBar =
-            Math.floor(
-                note.start / beatsPerBar
-            );
-
-        while (currentBar < noteBar) {
-            tokens.push("|");
-            currentBar++;
-        }
-
-        tokens.push(
-            relativePitch(
-                note.pitch,
-                previousPitch
-            ) +
-            durationToken(
-                note.duration,
-                warnings
-            )
-        );
-
-        previousPitch =
-            note.pitch;
-    });
-
-    return tokens.join(" ");
-}
-
-
-// ------------------------------------------------------------
-// CHORD INFERENCE
-// ------------------------------------------------------------
-
-var chordRoots = [
-    "c", "des", "d", "es",
-    "e", "f", "ges", "g",
-    "as", "a", "bes", "b"
-];
-
-function notesInBar(notes, bar) {
-    var start =
-        bar * beatsPerBar;
-
-    var end =
-        start + beatsPerBar;
-
-    return notes.filter(function (note) {
-        return (
-            note.start < end &&
-            note.start + note.duration > start
-        );
-    });
-}
-
-function uniquePitchClasses(notes) {
-    var result = [];
-
-    notes.forEach(function (note) {
-        var pc =
-            pitchClass(note.pitch);
-
-        if (result.indexOf(pc) < 0) {
-            result.push(pc);
-        }
-    });
-
-    return result;
-}
-
-function inferChord(notes) {
-    var pcs =
-        uniquePitchClasses(notes);
-
-    if (pcs.length === 0) {
-        return "s1";
-    }
-
-    var templates = [
-        { suffix: "", intervals: [0, 4, 7] },
-        { suffix: ":m", intervals: [0, 3, 7] },
-        { suffix: ":7", intervals: [0, 4, 7, 10] },
-        { suffix: ":m7", intervals: [0, 3, 7, 10] },
-        { suffix: ":dim", intervals: [0, 3, 6] }
-    ];
-
-    var bestRoot =
-        pcs[0];
-
-    var bestSuffix =
-        "";
-
-    var bestScore =
-        -Infinity;
-
-    pcs.forEach(function (root) {
-        templates.forEach(function (template) {
-            var score = 0;
-
-            template.intervals.forEach(function (interval) {
-                var wanted =
-                    (root + interval) % 12;
-
-                score +=
-                    pcs.indexOf(wanted) >= 0
-                        ? 1
-                        : -1;
-            });
-
-            if (score > bestScore) {
-                bestScore = score;
-                bestRoot = root;
-                bestSuffix =
-                    template.suffix;
-            }
-        });
-    });
-
-    return (
-        chordRoots[bestRoot] +
-        bestSuffix +
-        "1"
-    );
-}
-
-
-// ------------------------------------------------------------
-// FORMAT OUTPUT
-// ------------------------------------------------------------
-
-var warnings = [];
-
-var lastBeat =
-    melodyNotes.reduce(function (latest, note) {
-        return Math.max(
-            latest,
-            note.start + note.duration
-        );
-    }, 0);
-
-var barCount =
-    Math.ceil(lastBeat / beatsPerBar);
-
-var melodyBody =
-    formatMusic(
-        melodyNotes,
-        "treble",
-        warnings
-    );
-
-var chordBody = "";
-
-if (harmonyTrack) {
-    var chordTokens = [];
-
-    for (
-        var bar = 0;
-        bar < barCount;
-        ++bar
-    ) {
-        chordTokens.push(
-            inferChord(
-                notesInBar(harmonyNotes, bar)
-            )
-        );
-    }
-
-    chordBody =
-        `
-
-chordNames = \\chordmode {
-  \\global
-  ${chordTokens.join(" ")}
-}`;
-}
-
-var titleText =
-    title.length > 0
-        ? title
-        : "";
-
-var lilypond =
-`\\version "2.26.0"
+const selectedKey = optionValue(setup.key, keyOptions, "key");
+const selectedMode = optionValue(setup.mode, modeOptions, "mode");
+const names = ["c", "cis", "d", "dis", "e", "f", "fis", "g", "gis", "a", "ais", "b"];
+const flatNames = ["c", "des", "d", "es", "e", "f", "ges", "g", "as", "a", "bes", "b"];
+const pitchNames = ["Db", "Eb", "Gb", "Ab", "Bb"].includes(selectedKey) ? flatNames : names;
+const pc = pitch => ((pitch % 12) + 12) % 12;
+const relativePitch = (pitch, previous) => {
+  const octave = Math.floor(pitch / 12) - 1;
+  const previousOctave = Math.floor(previous / 12) - 1;
+  let marks = "";
+  if (octave > previousOctave) marks = "'".repeat(octave - previousOctave);
+  if (octave < previousOctave) marks = ",".repeat(previousOctave - octave);
+  return pitchNames[pc(pitch)] + marks;
+};
+const durations = [{b:4,t:"1"},{b:3,t:"2."},{b:2,t:"2"},{b:1.5,t:"4."},{b:1,t:"4"},{b:.75,t:"8."},{b:.5,t:"8"},{b:.25,t:"16"},{b:.125,t:"32"}];
+const durationToken = beats => durations.reduce((best, item) => Math.abs(item.b - beats) < Math.abs(best.b - beats) ? item : best, durations[0]).t;
+const lastBeat = melodyNotes.reduce((x, n) => Math.max(x, n.start + n.duration), 0);
+const barCount = Math.ceil(lastBeat / beatsPerBar);
+let bar = 0;
+let previous = melodyNotes[0].pitch;
+const melodyTokens = [];
+melodyNotes.forEach(note => { const noteBar = Math.floor(note.start / beatsPerBar); while (bar < noteBar) { melodyTokens.push("|"); bar++; } melodyTokens.push(relativePitch(note.pitch, previous) + durationToken(note.duration)); previous = note.pitch; });
+const rootNames = ["c","des","d","es","e","f","ges","g","as","a","bes","b"];
+const chordFor = notes => { const pcs = [...new Set(notes.map(n => pc(n.pitch)))]; if (!pcs.length) return "s1"; const templates = [{s:"",i:[0,4,7]},{s:":m",i:[0,3,7]},{s:":7",i:[0,4,7,10]},{s:":m7",i:[0,3,7,10]},{s:":dim",i:[0,3,6]}]; let best = {score:-Infinity,root:pcs[0],s:""}; pcs.forEach(root => templates.forEach(t => { const score = t.i.reduce((x, i) => x + (pcs.includes((root+i)%12) ? 1 : -1), 0); if (score > best.score) best = {score, root, s:t.s}; })); return rootNames[best.root] + best.s; };
+const chords = harmonyTrack ? Array.from({length: barCount}, (_, i) => chordFor(harmonyNotes.filter(n => n.start < (i+1)*beatsPerBar && n.start+n.duration > i*beatsPerBar)) + " |") : [];
+const title = String(setup.title || "").replace(/"/g, "\\\"");
+const lilypond = `\\version "2.26.0"
 
 \\header {
-  title = "${titleText}"
+  title = "${title}"
 }
 
 global = {
   \\time ${numerator}/${denominator}
   \\key ${selectedKey.toLowerCase()} \\${selectedMode}
   \\tempo 4=${Math.round(tempo)}
-}${chordBody}
-
+}
+${harmonyTrack ? `
+chordNames = \\chordmode {
+  \\global
+  ${chords.join("\n  ")}
+}
+` : ""}
 melody = \\relative c'' {
   \\global
   \\clef treble
-  ${melodyBody}
+  ${melodyTokens.join(" ")}
 }
 
 words = \\lyricmode {
@@ -748,20 +117,7 @@ words = \\lyricmode {
 
 \\score {
   <<
-    \\new ChordNames \\chordNames
-    \\new FretBoards \\chordNames
-    \\new Staff { \\melody }
-    \\addlyrics { \\words }
-  >>
-  \\layout { }
-  \\midi { }
-}
-
-\\score {
-  <<
-    \\new ChordNames \\chordNames
-    \\new FretBoards \\chordNames
-    \\new Staff { \\melody }
+    ${harmonyTrack ? "\\new ChordNames \\chordNames\n    \\new FretBoards \\chordNames\n    " : ""}\\new Staff { \\melody }
     \\addlyrics { \\words }
   >>
   \\layout { }
@@ -769,90 +125,7 @@ words = \\lyricmode {
 }
 `;
 
+const output = wf.showDialog({ title: "VHS — Copy Formatted LilyPond Lead Sheet", message: "Copy the complete source below into your .ly file.", fields: [{ id: "source", type: "text", label: "Formatted LilyPond source", value: lilypond }], buttons: ["Close"] });
+if (!output) throw new Error("LilyPond output dialog was closed.");
 
-// ------------------------------------------------------------
-// COPY OUTPUT DIALOG
-// ------------------------------------------------------------
-
-var output = wf.showDialog({
-    title: "VHS — Copy Formatted LilyPond Lead Sheet",
-
-    message:
-        "Copy the complete formatted text from the field below. " +
-        "Save it manually as a .ly file.",
-
-    fields: [
-        {
-            id: "source",
-            type: "text",
-            label: "Formatted LilyPond source",
-            value: lilypond
-        }
-    ],
-
-    buttons: ["Close"]
-});
-
-if (
-    output === null ||
-    output === undefined
-) {
-    throw new Error(
-        "The LilyPond output window was closed."
-    );
-}
-
-wf.showMessage(
-    "SUCCESS — LilyPond lead sheet generated.\n\n" +
-    "Melody: " +
-    wf.getName(melodyTrack) +
-    "\nHarmony: " +
-    (
-        harmonyTrack
-            ? wf.getName(harmonyTrack)
-            : "(none)"
-    ) +
-    "\nNotes: " +
-    melodyNotes.length +
-    "\nBars: " +
-    barCount
-);
-
-
-// ------------------------------------------------------------
-// FINAL RESULT
-// ------------------------------------------------------------
-
-({
-    status:
-        "SUCCESS — Formatted LilyPond lead sheet generated",
-
-    scriptName:
-        "VHS — Export MIDI Lead Sheet LilyPond — Finished v0.4",
-
-    melodyTrack:
-        wf.getName(melodyTrack),
-
-    harmonyTrack:
-        harmonyTrack
-            ? wf.getName(harmonyTrack)
-            : "(none)",
-
-    melodyNotes:
-        melodyNotes.length,
-
-    harmonyNotes:
-        harmonyNotes.length,
-
-    bars:
-        barCount,
-
-    warnings:
-        warnings,
-
-    fileSaved:
-        false,
-
-    lilypond:
-        lilypond
-});
+({ status: "SUCCESS — Lead sheet generated", scriptName: "VHS — Export MIDI Lead Sheet LilyPond — Dialog v0.7", melodyTrack: wf.getName(melodyTrack), harmonyTrack: harmonyTrack ? wf.getName(harmonyTrack) : "(none)", melodyNotes: melodyNotes.length, harmonyNotes: harmonyNotes.length, bars: barCount, fileSaved: false, lilypond });
